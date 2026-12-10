@@ -19,6 +19,11 @@ def read_file(path):
         return file.read()
 
 
+def write_file(path, data):
+    with open(path, "wb") as file:
+        file.write(data)
+
+
 def count_frequencies(data):
     return Counter(data)
 
@@ -64,55 +69,64 @@ def build_codes(root):
     return codes
 
 
-def describe_byte(byte):
-    special = {
-        ord(" "): "' '",
-        ord("\n"): "\\n",
-        ord("\r"): "\\r",
-        ord("\t"): "\\t",
-    }
-    if byte in special:
-        return special[byte]
-    if 33 <= byte <= 126:
-        return chr(byte)
-    return "-"
+def make_header(frequencies, original_size):
+    header = bytearray()
+    header += original_size.to_bytes(8, "big")
+    header += len(frequencies).to_bytes(2, "big")
+    for byte in sorted(frequencies):
+        header += byte.to_bytes(1, "big")
+        header += frequencies[byte].to_bytes(4, "big")
+    return bytes(header)
 
 
-def print_code_table(frequencies, codes):
-    print(f"{'Байт':>6} {'Символ':>7} {'Частота':>8}  Код")
+def pack_bits(bits):
+    padding = (8 - len(bits) % 8) % 8
+    bits += "0" * padding
 
-    by_count = sorted(frequencies.items(), key=lambda item: item[1], reverse=True)
-    for byte, count in by_count:
-        print(f"{byte:>6} {describe_byte(byte):>7} {count:>8}  {codes[byte]}")
+    result = bytearray()
+    for i in range(0, len(bits), 8):
+        result.append(int(bits[i:i + 8], 2))
+    return bytes(result)
 
-    total_bytes = sum(frequencies.values())
-    total_bits = sum(frequencies[byte] * len(codes[byte]) for byte in frequencies)
 
-    print()
-    print(f"Всего байтов в файле: {total_bytes}")
-    print(f"Разных байтов: {len(frequencies)}")
-    if total_bytes > 0:
-        print(f"Средняя длина кода: {total_bits / total_bytes:.3f} бит на байт (было 8)")
-        print(f"Размер после кодирования: {(total_bits + 7) // 8} байт "
-              f"(без таблицы частот, было {total_bytes})")
+def encode(data):
+    frequencies = count_frequencies(data)
+    codes = build_codes(build_tree(frequencies))
+    bits = "".join(codes[byte] for byte in data)
+    return make_header(frequencies, len(data)) + pack_bits(bits)
+
+
+def print_usage():
+    print("Использование:")
+    print("  python huffman.py encode <исходный файл> <сжатый файл>")
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("Использование: python huffman.py <файл>")
+    if len(sys.argv) != 4 or sys.argv[1] != "encode":
+        print_usage()
         sys.exit(1)
 
-    path = sys.argv[1]
+    input_path = sys.argv[2]
+    output_path = sys.argv[3]
+
     try:
-        data = read_file(path)
+        data = read_file(input_path)
     except OSError:
-        print(f"Ошибка: не удалось открыть файл {path}")
+        print(f"Ошибка: не удалось открыть файл {input_path}")
         sys.exit(1)
 
-    frequencies = count_frequencies(data)
-    root = build_tree(frequencies)
-    codes = build_codes(root)
-    print_code_table(frequencies, codes)
+    encoded = encode(data)
+
+    try:
+        write_file(output_path, encoded)
+    except OSError:
+        print(f"Ошибка: не удалось записать файл {output_path}")
+        sys.exit(1)
+
+    print(f"Исходный размер: {len(data)} байт")
+    print(f"Сжатый размер: {len(encoded)} байт")
+    if len(data) > 0:
+        print(f"Степень сжатия: {len(data) / len(encoded):.2f}")
 
 
 if __name__ == "__main__":
