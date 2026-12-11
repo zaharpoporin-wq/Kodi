@@ -1,5 +1,6 @@
 import heapq
 import sys
+import time
 from collections import Counter
 
 
@@ -69,13 +70,21 @@ def build_codes(root):
     return codes
 
 
+def frequency_width(frequencies):
+    largest = max(frequencies.values(), default=0)
+    return max(1, (largest.bit_length() + 7) // 8)
+
+
 def make_header(frequencies, original_size):
+    width = frequency_width(frequencies)
+
     header = bytearray()
     header += original_size.to_bytes(8, "big")
     header += len(frequencies).to_bytes(2, "big")
+    header += width.to_bytes(1, "big")
     for byte in sorted(frequencies):
         header += byte.to_bytes(1, "big")
-        header += frequencies[byte].to_bytes(4, "big")
+        header += frequencies[byte].to_bytes(width, "big")
     return bytes(header)
 
 
@@ -90,21 +99,28 @@ def pack_bits(bits):
 
 
 def read_header(encoded):
-    if len(encoded) < 10:
+    if len(encoded) < 11:
         raise ValueError("файл слишком короткий")
 
     original_size = int.from_bytes(encoded[0:8], "big")
     symbol_count = int.from_bytes(encoded[8:10], "big")
+    width = encoded[10]
 
-    position = 10
+    if symbol_count > 256 or width == 0:
+        raise ValueError("неверный заголовок")
+
+    position = 11
     frequencies = {}
     for _ in range(symbol_count):
-        if position + 5 > len(encoded):
+        if position + 1 + width > len(encoded):
             raise ValueError("таблица частот обрывается")
         byte = encoded[position]
-        frequency = int.from_bytes(encoded[position + 1:position + 5], "big")
+        frequency = int.from_bytes(encoded[position + 1:position + 1 + width], "big")
         frequencies[byte] = frequency
-        position += 5
+        position += 1 + width
+
+    if sum(frequencies.values()) != original_size:
+        raise ValueError("частоты не совпадают с размером файла")
 
     return original_size, frequencies, position
 
@@ -154,7 +170,9 @@ def run_encode(input_path, output_path):
         print(f"Ошибка: не удалось открыть файл {input_path}")
         sys.exit(1)
 
+    start = time.perf_counter()
     encoded = encode(data)
+    elapsed = time.perf_counter() - start
 
     try:
         write_file(output_path, encoded)
@@ -166,6 +184,7 @@ def run_encode(input_path, output_path):
     print(f"Сжатый размер: {len(encoded)} байт")
     if len(data) > 0:
         print(f"Степень сжатия: {len(data) / len(encoded):.2f}")
+    print(f"Время кодирования: {elapsed:.3f} с")
 
 
 def run_decode(input_path, output_path):
@@ -175,11 +194,13 @@ def run_decode(input_path, output_path):
         print(f"Ошибка: не удалось открыть файл {input_path}")
         sys.exit(1)
 
+    start = time.perf_counter()
     try:
         data = decode(encoded)
     except ValueError as error:
         print(f"Ошибка: файл повреждён ({error})")
         sys.exit(1)
+    elapsed = time.perf_counter() - start
 
     try:
         write_file(output_path, data)
@@ -189,6 +210,7 @@ def run_decode(input_path, output_path):
 
     print(f"Сжатый размер: {len(encoded)} байт")
     print(f"Восстановленный размер: {len(data)} байт")
+    print(f"Время декодирования: {elapsed:.3f} с")
 
 
 def main():
